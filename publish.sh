@@ -17,10 +17,15 @@ echo "  github.com/$user/homebrew-tap   the Homebrew formula"
 read -r -p "Continue? [y/N] " yes
 [ "$yes" = y ] || [ "$yes" = Y ] || { echo "Stopped. Nothing was published."; exit 0; }
 
-if gh release view "v$version" --repo "$user/$app" >/dev/null 2>&1; then
-  echo "v$version is already published. Raise the version in main.go, run ./build.sh, then try again."
-  exit 1
-fi
+tag=v$version
+repo=$user/$app
+release_state() { # prints published, draft or none
+  case $(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null || true) in
+    false) echo published ;;
+    true) echo draft ;;
+    *) echo none ;;
+  esac
+}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -36,20 +41,50 @@ save_repo() { # folder, message
   git -C "$work/$1" -c credential.helper='!gh auth git-credential' push --quiet -u origin HEAD
 }
 
-open_repo "$app" "Find out why AirPlay devices can't be reached" app
-if git -C "$work/app" rev-parse --verify --quiet HEAD >/dev/null && ! grep -qs "AirPlay Doctor" "$work/app/main.go"; then
-  echo "github.com/$user/$app already holds a different project, so nothing was changed."
-  exit 1
+if [ "$(release_state)" = published ]; then
+  echo "Release $tag is already on GitHub. Checking the Homebrew formula..."
+else
+  open_repo "$app" "Find out why AirPlay devices can't be reached" app
+  if git -C "$work/app" rev-parse --verify --quiet HEAD >/dev/null && ! grep -qs "AirPlay Doctor" "$work/app/main.go"; then
+    echo "github.com/$repo already holds a different project, so nothing was changed."
+    exit 1
+  fi
+  cp ./*.go go.mod build.sh publish.sh .gitignore "$work/app/"
+  sed "s/GITHUB_USER/$user/g" README.md > "$work/app/README.md"
+  save_repo app "AirPlay Doctor $version"
+
+  # Push the tag first. GitHub can refuse to create one itself in a brand-new repository.
+  if ! git -C "$work/app" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+    git -C "$work/app" tag --no-sign "$tag"
+    git -C "$work/app" -c credential.helper='!gh auth git-credential' push --quiet origin "refs/tags/$tag"
+  fi
+
+  for try in 1 2 3 4 5; do
+    case $(release_state) in
+      published) break ;;
+      draft) # left over from a failed attempt: finish it
+        gh release upload "$tag" "$archive" --repo "$repo" --clobber &&
+          gh release edit "$tag" --repo "$repo" --tag "$tag" --draft=false || true ;;
+      none)
+        gh release create "$tag" "$archive" --repo "$repo" --title "AirPlay Doctor $version" \
+          --notes "Install: brew install $user/tap/$app" || true ;;
+    esac
+    [ "$(release_state)" = published ] && break
+    echo "GitHub isn't ready yet. Trying again in a few seconds ($try of 5)..."
+    sleep "${RETRY_WAIT:-5}"
+  done
+  if [ "$(release_state)" != published ]; then
+    echo "GitHub still refuses the release. Wait a few minutes and run this script again; it will continue from here."
+    exit 1
+  fi
 fi
-cp ./*.go go.mod build.sh publish.sh .gitignore "$work/app/"
-sed "s/GITHUB_USER/$user/g" README.md > "$work/app/README.md"
-save_repo app "AirPlay Doctor $version"
-gh release create "v$version" "$archive" --repo "$user/$app" --title "AirPlay Doctor $version" \
-  --notes "Install: brew install $user/tap/$app"
+
+# Use the file people will really download, so its checksum always matches.
+gh release download "$tag" --repo "$repo" --pattern "$app-macos.tar.gz" --dir "$work/download"
+sha=$(shasum -a 256 "$work/download/$app-macos.tar.gz" | cut -d' ' -f1)
 
 open_repo homebrew-tap "Homebrew formulae" tap
 mkdir -p "$work/tap/Formula"
-sha=$(shasum -a 256 "$archive" | cut -d' ' -f1)
 cat > "$work/tap/Formula/$app.rb" <<RUBY
 class AirplayDoctor < Formula
   desc "Find out why HomePods and other AirPlay devices can't be reached"
@@ -72,5 +107,5 @@ RUBY
 save_repo tap "$app $version"
 
 echo
-echo "Published. Anyone can now install it with:"
+echo "Done. Anyone can now install it with:"
 echo "  brew install $user/tap/$app"

@@ -49,7 +49,7 @@ else
     echo "github.com/$repo already holds a different project, so nothing was changed."
     exit 1
   fi
-  cp ./*.go go.mod build.sh publish.sh .gitignore "$work/app/"
+  cp ./*.go go.mod LICENSE build.sh publish.sh .gitignore "$work/app/"
   sed "s/GITHUB_USER/$user/g" README.md > "$work/app/README.md"
   save_repo app "AirPlay Doctor $version"
 
@@ -79,9 +79,10 @@ else
   fi
 fi
 
-# Use the file people will really download, so its checksum always matches.
-gh release download "$tag" --repo "$repo" --pattern "$app-macos.tar.gz" --dir "$work/download"
-sha=$(shasum -a 256 "$work/download/$app-macos.tar.gz" | cut -d' ' -f1)
+# Homebrew builds from GitHub's source archive, so take the checksum from that exact file.
+source_url=https://github.com/$repo/archive/refs/tags/$tag.tar.gz
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$work/source.tar.gz" "$source_url"
+sha=$(shasum -a 256 "$work/source.tar.gz" | cut -d' ' -f1)
 
 open_repo homebrew-tap "Homebrew formulae" tap
 mkdir -p "$work/tap/Formula"
@@ -89,18 +90,23 @@ cat > "$work/tap/Formula/$app.rb" <<RUBY
 class AirplayDoctor < Formula
   desc "Find out why HomePods and other AirPlay devices can't be reached"
   homepage "https://github.com/$user/$app"
-  url "https://github.com/$user/$app/releases/download/v$version/$app-macos.tar.gz"
-  version "$version"
+  url "$source_url"
   sha256 "$sha"
+  license "MIT"
+  head "https://github.com/$user/$app.git", branch: "main"
 
-  depends_on macos: :ventura
+  depends_on "go" => :build
 
   def install
-    bin.install "$app"
+    system "go", "build", *std_go_args(ldflags: "-s -w")
   end
 
   test do
+    ENV["AIRPLAY_DOCTOR_HOME"] = testpath
     assert_match version.to_s, shell_output("#{bin}/$app version")
+    system bin/"$app", "add", "Kitchen", "192.168.1.20"
+    assert_match "Kitchen", shell_output("#{bin}/$app list")
+    assert_path_exists testpath/"devices.json"
   end
 end
 RUBY

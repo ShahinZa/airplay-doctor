@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-const version = "1.0.1"
+const version = "1.0.2"
 
 const usage = `AirPlay Doctor ` + version + `
 Finds out why a HomePod, Apple TV or other AirPlay device can't be reached.

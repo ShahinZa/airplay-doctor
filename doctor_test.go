@@ -159,6 +159,15 @@ func TestParsers(t *testing.T) {
 	l, ms := parsePing("5 packets transmitted, 4 packets received, 20.0% packet loss\nround-trip min/avg/max/stddev = 3.1/5.2/9.0/2.1 ms")
 	eq(l, 20)
 	eq(ms, 5.2)
+	gw, i = parseProcRoute("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\n" +
+		"wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\n" +
+		"eth0\t00000000\tFE01A8C0\t0003\t0\t0\t100\t00000000\t0\n" +
+		"eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\n")
+	eq(gw+i, "192.168.1.254eth0")
+	arp := "IP address  HW type  Flags  HW address  Mask  Device\n" +
+		"192.168.1.20  0x1  0x2  B0:00:00:00:00:01  *  eth0\n192.168.1.2  0x1  0x0  00:00:00:00:00:00  *  eth0\n"
+	eq(parseProcARP(arp, "192.168.1.20"), "b0:00:00:00:00:01")
+	eq(parseProcARP(arp, "192.168.1.2"), "")
 	good := answer("127.0.0.2", "TV", "x")
 	for range 200000 { // malformed packets must never crash or hang
 		b := append([]byte{}, good...)

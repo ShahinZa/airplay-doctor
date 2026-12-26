@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -54,7 +55,10 @@ func diagnose(rep Report) (out []Finding) {
 		out = append(out, Finding{level, title, why, slices.Concat(steps...)})
 	}
 	one := func(s ...string) []string { return s }
-	const permission = "Mac: allow your terminal app in System Settings > Privacy & Security > Local Network, then reopen it."
+	permission := "Allow your terminal app in System Settings > Privacy & Security > Local Network, then reopen it."
+	if runtime.GOOS != "darwin" {
+		permission = "Check that this computer's firewall allows mDNS (UDP port 5353)."
+	}
 	rs := rep.Results
 	if rep.Net.IP == "" {
 		add("fail", "This computer isn't on a local network", "No active network connection was found.",

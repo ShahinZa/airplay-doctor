@@ -117,15 +117,49 @@ func parseRoute(s string) (gw, iface string) {
 	return first(`gateway:\s*(\d+\.\d+\.\d+\.\d+)`, s), first(`interface:\s*(\S+)`, s)
 }
 
-var tunnel = regexp.MustCompile(`^(utun|ppp|ipsec|tun|tap)`)
+// parseProcRoute finds the default route with the lowest metric in Linux's /proc/net/route.
+func parseProcRoute(s string) (gw, iface string) {
+	best := -1
+	for _, line := range strings.Split(s, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
+			continue
+		}
+		metric, _ := strconv.Atoi(f[6])
+		if best >= 0 && metric >= best {
+			continue
+		}
+		best, iface, gw = metric, f[0], ""
+		// The address is in host byte order, which is little-endian on every Linux we build for.
+		if v, err := strconv.ParseUint(f[2], 16, 32); err == nil && v != 0 {
+			gw = netip.AddrFrom4([4]byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}).String()
+		}
+	}
+	return
+}
+
+// parseProcARP looks up one address in Linux's /proc/net/arp.
+func parseProcARP(s, ip string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if f := strings.Fields(line); len(f) >= 4 && f[0] == ip && f[3] != "00:00:00:00:00:00" {
+			return strings.ToLower(f[3])
+		}
+	}
+	return ""
+}
+
+var (
+	tunnel = regexp.MustCompile(`^(utun|ppp|ipsec|tun|tap|wg|tailscale)`)
+	lan    = regexp.MustCompile(`^(en|eth|wl)`)
+)
 
 func realNet(want string) Net {
 	var gw, def string
 	if runtime.GOOS == "darwin" {
 		gw, def = parseRoute(run(8*time.Second, "route", "-n", "get", "default"))
 	} else {
-		s := run(8*time.Second, "ip", "-4", "route")
-		gw, def = first(`default via (\S+)`, s), first(`default via \S+ dev (\S+)`, s)
+		b, _ := os.ReadFile("/proc/net/route")
+		gw, def = parseProcRoute(string(b))
 	}
 	n := Net{Prefix: 24}
 	if tunnel.MatchString(def) {
@@ -154,7 +188,7 @@ func realNet(want string) Net {
 		n.Iface = def
 	default:
 		for _, name := range order {
-			if strings.HasPrefix(name, "en") {
+			if lan.MatchString(name) {
 				n.Iface = name
 				break
 			}
@@ -172,7 +206,7 @@ func realNet(want string) Net {
 
 // parseARP pads octets, because macOS prints 00:07 as 0:7.
 func parseARP(s string) string {
-	m := first(`(?:at|lladdr) ([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})`, s)
+	m := first(`at ([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})`, s)
 	if m == "" {
 		return ""
 	}
@@ -189,7 +223,8 @@ func realARP(ip string) string {
 	if runtime.GOOS == "darwin" {
 		return parseARP(run(5*time.Second, "/usr/sbin/arp", "-n", ip))
 	}
-	return parseARP(run(5*time.Second, "ip", "neigh", "show", ip))
+	b, _ := os.ReadFile("/proc/net/arp")
+	return parseProcARP(string(b), ip)
 }
 
 func parsePing(s string) (loss int, ms float64) {

@@ -1,7 +1,7 @@
 # AirPlay Doctor
 
 Finds out why a HomePod, Apple TV or other AirPlay device can't be reached, and suggests what to change.
-It runs in the terminal on macOS 13 or later (Apple silicon and Intel).
+It runs in the terminal on macOS 13 or later and on Linux.
 
 ## Install
 
@@ -9,6 +9,12 @@ It runs in the terminal on macOS 13 or later (Apple silicon and Intel).
 brew install ShahinZa/tap/airplay-doctor
 airplay-doctor
 ```
+
+Homebrew builds it from source. If it asks whether to trust the formula, answer `y`.
+
+No Homebrew? Download the ready-made Mac app from the
+[latest release](https://github.com/ShahinZa/airplay-doctor/releases/latest), or run
+`go install github.com/ShahinZa/airplay-doctor@latest`.
 
 ## Use
 
@@ -40,4 +46,11 @@ setting, and it sends nothing to the internet. Device names and addresses are ke
 
 ## Build
 
-`./build.sh` needs Go 1.25 or later. `go test .` runs the tests on Linux, where simulated devices are possible.
+Needs Go 1.25 or later: `go build .`
+
+`go test .` runs the tests with simulated devices. They need Linux. `./build.sh` makes the Mac app
+attached to each release.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
